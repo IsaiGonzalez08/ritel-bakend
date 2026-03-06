@@ -1,9 +1,6 @@
 // This is your Prisma schema file,
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
-
 generator client {
   provider = "prisma-client"
   output   = "../generated/prisma"
@@ -14,108 +11,65 @@ datasource db {
 }
 
 model User {
-  id            String @id @default(cuid())
-  email         String @unique
-  pointsBalance Float  @default(0)
+  id      String   @id @default(cuid())
+  email   String   @unique
+  tickets Ticket[]
 
-  orders Order[]
+  @@index([email])
 }
 
-enum PaymentMethod {
-  CARD
-  CASH
-  POINTS
-}
+model Ticket {
+  id           String        @id @default(cuid())
+  ticketKey    String        @unique
+  userId       String
+  createdAt    DateTime      @default(now())
+  user         User          @relation(fields: [userId], references: [id])
+  items        TicketItem[]
+  returnOrders ReturnOrder[]
 
-model Order {
-  id            String        @id
-  ticketNumber  String        @unique
-  userId        String
-  totalAmount   Float
-  paymentMethod PaymentMethod
-  cardLast4     String?
-  createdAt     DateTime      @default(now())
-
-  user          User           @relation(fields: [userId], references: [id])
-  items         OrderItem[]
-  returnRequest ReturnRequest?
-
-  @@index([ticketNumber])
+  @@index([ticketKey])
   @@index([userId])
 }
 
-model OrderItem {
-  id          String @id @default(cuid())
-  orderId     String
+model TicketItem {
+  id          String       @id @default(cuid())
+  ticketId    String
   productName String
+  imageUrl    String?
+  size        String
   price       Float
   quantity    Int
-
-  order       Order        @relation(fields: [orderId], references: [id])
+  ticket      Ticket       @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   returnItems ReturnItem[]
-}
 
-enum RefundMethod {
-  ORIGINAL_PAYMENT
-  STORE_CREDIT
+  @@index([ticketId])
 }
 
 enum ReturnReason {
-  DEFECTIVE
-  WRONG_SIZE
-  NOT_AS_DESCRIBED
-  CHANGED_MIND
-  ARRIVED_LATE
-  OTHER
+  DAMAGE
+  SIZE
+  QUALITY
+  CHANGE_MIND
 }
 
-enum ReturnStatus {
-  PENDING
-  APPROVED
-  COMPLETED
-  CANCELLED
-}
+model ReturnOrder {
+  id        String       @id @default(cuid())
+  ticketId  String
+  createdAt DateTime     @default(now())
+  ticket    Ticket       @relation(fields: [ticketId], references: [id])
+  items     ReturnItem[]
 
-model ReturnRequest {
-  id           String       @id @default(cuid())
-  orderId      String       @unique
-  refundMethod RefundMethod
-  refundTotal  Float
-  status       ReturnStatus @default(PENDING)
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
-
-  order       Order              @relation(fields: [orderId], references: [id])
-  items       ReturnItem[]
-  transaction RefundTransaction?
+  @@index([ticketId])
 }
 
 model ReturnItem {
-  id              String       @id @default(cuid())
-  returnRequestId String
-  orderItemId     String
-  reason          ReturnReason
-  refundAmount    Float
+  id            String       @id @default(cuid())
+  returnOrderId String
+  ticketItemId  String
+  reason        ReturnReason
+  returnOrder   ReturnOrder  @relation(fields: [returnOrderId], references: [id], onDelete: Cascade)
+  ticketItem    TicketItem   @relation(fields: [ticketItemId], references: [id])
 
-  returnRequest ReturnRequest @relation(fields: [returnRequestId], references: [id])
-  orderItem     OrderItem     @relation(fields: [orderItemId], references: [id])
-}
-
-enum RefundStatus {
-  PENDING
-  COMPLETED
-  FAILED
-}
-
-model RefundTransaction {
-  id              String       @id @default(cuid())
-  returnRequestId String       @unique
-  type            String
-  amount          Float
-  status          RefundStatus
-  reference       String
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
-
-  returnRequest ReturnRequest @relation(fields: [returnRequestId], references: [id])
+  @@index([returnOrderId])
+  @@index([ticketItemId])
 }

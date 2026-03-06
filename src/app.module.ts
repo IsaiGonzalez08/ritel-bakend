@@ -1,9 +1,9 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from './prisma/prisma.module';
-import { OrdersModule } from './orders/orders.module';
+import { TicketsModule } from './tickets/tickets.module';
 import { ReturnsModule } from './returns/returns.module';
 
 @Module({
-  imports: [PrismaModule, OrdersModule, ReturnsModule],
+  imports: [PrismaModule, TicketsModule, ReturnsModule],
 })
 export class AppModule {}

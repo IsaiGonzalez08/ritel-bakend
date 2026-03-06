@@ -1,116 +1,88 @@
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateReturnDto } from './dto/create-return.dto';
-import { ReturnStatus, RefundStatus, RefundMethod } from '../../generated/prisma/client';
+import { CreateReturnOrderDto } from './dto/create-return-order.dto';
 
 @Injectable()
 export class ReturnsService {
   constructor(private prisma: PrismaService) {}
 
-  async createReturnRequest(createReturnDto: CreateReturnDto) {
-    const { orderId, refundMethod, items } = createReturnDto;
+  async createReturnOrder(createReturnOrderDto: CreateReturnOrderDto) {
+    const { ticketId, items } = createReturnOrderDto;
 
-    const order = await this.prisma.order.findUnique({
-      where: { id: orderId },
+    const ticket = await this.prisma.ticket.findUnique({
+      where: { id: ticketId },
       include: {
         items: true,
         user: true,
-        returnRequest: true,
       },
     });
 
-    if (!order) {
-      throw new NotFoundException(`Order ${orderId} not found`);
+    if (!ticket) {
+      throw new NotFoundException(`Ticket ${ticketId} not found`);
     }
 
-    if (order.returnRequest) {
-      throw new BadRequestException(
-        `Order ${orderId} already has a return request`,
-      );
-    }
-
-    const orderItemIds = order.items.map((item) => item.id);
+    const ticketItemIds = ticket.items.map((item) => item.id);
     const invalidItems = items.filter(
-      (item) => !orderItemIds.includes(item.orderItemId),
+      (item) => !ticketItemIds.includes(item.ticketItemId),
     );
 
     if (invalidItems.length > 0) {
       throw new BadRequestException(
-        `Invalid order items: ${invalidItems.map((i) => i.orderItemId).join(', ')}`,
+        `Invalid ticket items: ${invalidItems.map((i) => i.ticketItemId).join(', ')}`,
       );
     }
 
-    const refundTotal = items.reduce((sum, item) => sum + item.refundAmount, 0);
-
-    if (refundTotal > order.totalAmount) {
-      throw new BadRequestException(
-        `Refund total (${refundTotal}) cannot exceed order total (${order.totalAmount})`,
-      );
-    }
-
-    const returnRequest = await this.prisma.returnRequest.create({
+    const returnOrder = await this.prisma.returnOrder.create({
       data: {
-        orderId,
-        refundMethod,
-        refundTotal,
-        status: ReturnStatus.PENDING,
+        ticketId,
         items: {
           create: items.map((item) => ({
-            orderItemId: item.orderItemId,
+            ticketItemId: item.ticketItemId,
             reason: item.reason,
-            refundAmount: item.refundAmount,
           })),
         },
       },
       include: {
         items: {
           include: {
-            orderItem: true,
+            ticketItem: true,
           },
         },
-        order: {
+        ticket: {
           include: {
             user: true,
-            items: true,
           },
         },
       },
     });
 
-    return returnRequest;
+    return {
+      id: returnOrder.id,
+      ticketKey: returnOrder.ticket.ticketKey,
+      userEmail: returnOrder.ticket.user.email,
+      createdAt: returnOrder.createdAt,
+      items: returnOrder.items.map((item) => ({
+        id: item.id,
+        productName: item.ticketItem.productName,
+        imageUrl: item.ticketItem.imageUrl,
+        size: item.ticketItem.size,
+        price: item.ticketItem.price,
+        quantity: item.ticketItem.quantity,
+        reason: item.reason,
+      })),
+    };
   }
 
-  async getReturnRequest(returnId: string) {
-    const returnRequest = await this.prisma.returnRequest.findUnique({
-      where: { id: returnId },
+  async getReturnOrder(returnOrderId: string) {
+    const returnOrder = await this.prisma.returnOrder.findUnique({
+      where: { id: returnOrderId },
       include: {
         items: {
           include: {
-            orderItem: true,
+            ticketItem: true,
           },
         },
-        order: {
-          include: {
-            user: true,
-            items: true,
-          },
-        },
-        transaction: true,
-      },
-    });
-
-    if (!returnRequest) {
-      throw new NotFoundException(`Return request ${returnId} not found`);
-    }
-
-    return returnRequest;
-  }
-
-  async approveReturn(returnId: string) {
-    const returnRequest = await this.prisma.returnRequest.findUnique({
-      where: { id: returnId },
-      include: {
-        order: {
+        ticket: {
           include: {
             user: true,
           },
@@ -118,138 +90,24 @@ export class ReturnsService {
       },
     });
 
-    if (!returnRequest) {
-      throw new NotFoundException(`Return request ${returnId} not found`);
+    if (!returnOrder) {
+      throw new NotFoundException(`Return order ${returnOrderId} not found`);
     }
 
-    if (returnRequest.status !== ReturnStatus.PENDING) {
-      throw new BadRequestException(
-        `Return request ${returnId} is not in PENDING status`,
-      );
-    }
-
-    const transactionType =
-      returnRequest.refundMethod === RefundMethod.ORIGINAL_PAYMENT
-        ? 'CARD_REFUND'
-        : 'POINTS_CREDIT';
-
-    const updatedReturn = await this.prisma.returnRequest.update({
-      where: { id: returnId },
-      data: {
-        status: ReturnStatus.APPROVED,
-        transaction: {
-          create: {
-            type: transactionType,
-            amount: returnRequest.refundTotal,
-            status: RefundStatus.PENDING,
-            reference: `REF-${Date.now()}`,
-          },
-        },
-      },
-      include: {
-        items: {
-          include: {
-            orderItem: true,
-          },
-        },
-        order: {
-          include: {
-            user: true,
-          },
-        },
-        transaction: true,
-      },
-    });
-
-    return updatedReturn;
-  }
-
-  async completeRefund(returnId: string) {
-    const returnRequest = await this.prisma.returnRequest.findUnique({
-      where: { id: returnId },
-      include: {
-        transaction: true,
-        order: {
-          include: {
-            user: true,
-          },
-        },
-      },
-    });
-
-    if (!returnRequest) {
-      throw new NotFoundException(`Return request ${returnId} not found`);
-    }
-
-    if (returnRequest.status !== ReturnStatus.APPROVED) {
-      throw new BadRequestException(
-        `Return request ${returnId} must be APPROVED before completing refund`,
-      );
-    }
-
-    if (!returnRequest.transaction) {
-      throw new BadRequestException(
-        `Return request ${returnId} has no transaction`,
-      );
-    }
-
-    if (returnRequest.refundMethod === RefundMethod.STORE_CREDIT) {
-      await this.prisma.user.update({
-        where: { id: returnRequest.order.userId },
-        data: {
-          pointsBalance: {
-            increment: returnRequest.refundTotal,
-          },
-        },
-      });
-    }
-
-    const updatedReturn = await this.prisma.returnRequest.update({
-      where: { id: returnId },
-      data: {
-        status: ReturnStatus.COMPLETED,
-        transaction: {
-          update: {
-            status: RefundStatus.COMPLETED,
-          },
-        },
-      },
-      include: {
-        items: {
-          include: {
-            orderItem: true,
-          },
-        },
-        order: {
-          include: {
-            user: true,
-          },
-        },
-        transaction: true,
-      },
-    });
-
-    return updatedReturn;
-  }
-
-  async getAllReturns() {
-    return this.prisma.returnRequest.findMany({
-      include: {
-        items: {
-          include: {
-            orderItem: true,
-          },
-        },
-        order: {
-          include: {
-            user: true,
-          },
-        },
-        transaction: true,
-      },
-      orderBy: {
-        createdAt: 'desc',
-      },
-    });
+    return {
+      id: returnOrder.id,
+      ticketKey: returnOrder.ticket.ticketKey,
+      userEmail: returnOrder.ticket.user.email,
+      createdAt: returnOrder.createdAt,
+      items: returnOrder.items.map((item) => ({
+        id: item.id,
+        productName: item.ticketItem.productName,
+        imageUrl: item.ticketItem.imageUrl,
+        size: item.ticketItem.size,
+        price: item.ticketItem.price,
+        quantity: item.ticketItem.quantity,
+        reason: item.reason,
+      })),
+    };
   }
 }
